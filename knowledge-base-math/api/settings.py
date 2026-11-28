@@ -10,6 +10,7 @@ import os
 from kbm.config import (  # noqa: F401  (re-exported for callers)
     DATA_DIR,
     KEEP_ALIVE,
+    LLM_BACKEND,
     MEMORY_TOKENS,
     NUM_CTX,
     NUM_PREDICT,
@@ -99,7 +100,12 @@ RELEVANCE_FLOOR = float(os.environ.get("KBM_RELEVANCE_FLOOR", "0.15"))
 # and the cached prefix survives — see Information_files/LATENCY.md) against ~13 s to decode the same
 # tokens. So the cap bounds worst-case answer length, and costs almost nothing in
 # prefill. 0 disables continuation and falls back to labelling the answer truncated.
-MAX_CONTINUATIONS = int(os.environ.get("KBM_MAX_CONTINUATIONS", "2"))
+#
+# Forced to 0 on a hosted backend: resuming works by re-sending the partial answer as a
+# trailing assistant message, which Ollama continues and an OpenAI-compatible host does
+# not (it opens a new turn, and the model restates). Raise KBM_NUM_PREDICT there instead;
+# the cut-off answer is still labelled with chat.TRUNCATION_MARKER.
+MAX_CONTINUATIONS = 0 if LLM_BACKEND == "openai" else int(os.environ.get("KBM_MAX_CONTINUATIONS", "2"))
 
 # ── Tool-integrated reasoning ─────────────────────────────────────────────────
 # Whether the generator may run Python, and the shape of its window, are properties of

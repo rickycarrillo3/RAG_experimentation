@@ -22,7 +22,8 @@ pip install -r requirements-eval.txt   # only to run evaluation/calibrate_floor.
 
 # Extract a PDF to .mmd (Markdown+LaTeX)
 python extract.py docs/raw/textbook.pdf
-python extract.py docs/raw/textbook.pdf --force-pymupdf   # skip Marker
+KBM_EXTRACT_ENDPOINT=<id> RUNPOD_API_KEY=... KBM_BACKUP_URL=s3://... \
+  python extract.py docs/raw/textbook.pdf                 # same, on the RunPod Serverless worker
 
 # Ingest .mmd file(s) into a user's BM25 + Chroma indexes
 python ingest.py --user alice docs/extracted/textbook.mmd
@@ -107,6 +108,22 @@ old always-on CPU pod held only the Gradio UI and is gone with it — and with i
 auto-wake path, since a static UI cannot hold `RUNPOD_API_KEY`. See `SETUP.md §0` and
 `Information_files/DEPLOYMENT.md §1`.
 
+**Target layout (migration in progress — decided 2026-11).** The stateful GPU pod kept
+needing migration (a stopped pod gives up its GPU; the volume is pinned to one host), so
+state and GPUs are being separated. **Nothing stateful may live on a GPU host.**
+
+| Part | Runs on | Status |
+|---|---|---|
+| API, React UI, retrieval (BM25, Chroma, embedder, **reranker on CPU**), agent loop, sandbox, indexes, memory, telemetry | one always-on **CPU VPS** (`DATA_DIR` on local disk) | planned |
+| PDF extraction (Marker) | **RunPod Serverless**, `docker/Dockerfile.marker` + `ops/marker_worker.py`, selected by `KBM_EXTRACT_ENDPOINT` | code done, not deployed |
+| Generator (qwen3) | **Modal**, vLLM's OpenAI-compatible server, selected by `KBM_LLM_BACKEND=openai` | backend done (verified against Ollama `/v1`); Modal app not written |
+| Transient files + index backups | **Cloudflare R2** bucket (`KBM_BACKUP_URL`, `KBM_BACKUP_ENDPOINT`) — chosen 2026-11 over B2/Hetzner/S3: free under 10 GB, no egress fees, and a different provider from the VPS so one outage cannot take both the data and its backup. Live indexes stay on the VPS local disk (Chroma is SQLite; never on a network FS) | code done |
+
+Once all four land, `ops/idle_stop.py`, `ops/runpod.py`, `docker/Dockerfile.gpu` and the
+GPU half of `startup.sh` are deleted, not kept. The reranker stays `bge-reranker-v2-m3` so
+the 0.15 floor holds; CPU rerank is ~2 s at pool=20 on an M1 Pro, projected 3–5 s on a
+2-core cloud box (`DEPLOYMENT_OPTIONS.md §2`) — rent ≥4 dedicated cores.
+
 ```bash
 # Build (from knowledge-base-math/). CI does this too — .github/workflows/build.yml
 docker build -f docker/Dockerfile.gpu -t ghcr.io/<owner>/kbm-gpu:latest .
@@ -147,6 +164,17 @@ KBM_TOOLS=0 uvicorn api.main:app --port 8000              # protocol: tir   (bak
 KBM_LLM_MODEL=t1c/deepseek-math-7b-rl:Q4 uvicorn api.main:app   # protocol: none
 ```
 
+**Hosted generator.** `KBM_LLM_BACKEND=openai` sends generation to any OpenAI-compatible
+host serving the same open weights instead of Ollama (`KBM_LLM_MODEL` is then the host's
+model name). On that backend TIR and continuation are off (both resume *inside* an
+assistant turn, which only Ollama continues), so raise `KBM_NUM_PREDICT` instead; how
+thinking is disabled varies per host (`KBM_LLM_EXTRA_BODY`, see `kbm/config.py`).
+```bash
+KBM_LLM_BACKEND=openai KBM_LLM_BASE_URL=https://openrouter.ai/api/v1 KBM_LLM_API_KEY=... \
+  KBM_LLM_MODEL=qwen/qwen3-8b KBM_LLM_EXTRA_BODY='{"reasoning":{"enabled":false}}' \
+  uvicorn api.main:app --port 8000
+```
+
 Forced onto a model with no tools template, the server logs an error and **downgrades**
 rather than failing every answer — `api/deps.py` asks Ollama's `/api/show` at startup
 instead of trusting the profile table. See `Information_files/AGENT.md`.
@@ -164,11 +192,13 @@ Pipeline: PDF → `extract.py` → `.mmd` → `ingest.py` → per-user BM25 + Ch
 ```mermaid
 flowchart TD
     subgraph ING["Ingestion (offline, per upload)"]
-        PDF[/"PDF upload"/] --> EX{"extract.py:\nmath glyphs?"}
-        EX -->|math-heavy| MARK["marker-pdf\n(Surya models)"]
-        EX -->|non-math / Marker fails| PYM["pymupdf4llm"]
-        MARK --> MMD[/".mmd\n(Markdown+LaTeX)"/]
-        PYM --> MMD
+        PDF[/"PDF upload"/] --> EX{"extract.py:\nKBM_EXTRACT_ENDPOINT?"}
+        EX -->|unset| MARK["marker-pdf, local\n(Surya models)"]
+        EX -->|set| REMOTE["RunPod Serverless worker\nops/marker_worker.py\n(files via presigned S3 URLs)"]
+        MARK -->|ok| MMD[/".mmd\n(Markdown+LaTeX)"/]
+        REMOTE -->|ok| MMD
+        MARK -->|fails| FAIL["job FAILED\n(no fallback extractor)"]
+        REMOTE -->|fails| FAIL
         MMD --> CHUNK["kbm/chunking.py\nbaseline / eqaware / eqaware_context"]
         CHUNK --> IDX1[("BM25 pickle\nbm25_indexes/user_*.pkl")]
         CHUNK --> IDX2[("Chroma collection\nchroma_db/ user_*")]
@@ -220,8 +250,9 @@ flowchart TD
 **`api/` is the deployable unit**, and it also serves the React frontend's static build;
 the frontend is still just an HTTP client of it. See `Information_files/DEPLOYMENT.md` for hosting, cost, and env vars.
 
-- **extract.py** — PDF → `.mmd` (Markdown+LaTeX). Samples the first few pages to decide the extractor: `marker-pdf` for math-heavy PDFs (proper Markdown+LaTeX via the Surya models), falling back to `pymupdf4llm` on Marker failure or for non-math PDFs. Marker downloads its models to the HuggingFace cache on first run (GPU-fast, CPU-slow-but-correct). Output goes to `docs/extracted/`.
-  - **⚠️ DO NOT detect math by grepping for LaTeX (`\frac`, `$$`, `\int`, …) in `pymupdf4llm` output — this mistake has been made repeatedly.** `pymupdf4llm` output contains **NO LaTeX whatsoever**; it renders equations as Unicode glyphs (`γ`, `≡`, `∫`, `∂`, sub/superscripts). Any LaTeX-pattern regex over a pymupdf sample matches nothing, so it silently classifies every math PDF as "not math" and routes it to the wrong (pymupdf) extractor. Math detection on a pymupdf sample must key off **Unicode math glyphs** (or a real layout/OCR signal) — never LaTeX tokens. LaTeX only exists downstream, in Marker's output.
+- **extract.py** — PDF → `.mmd` (Markdown+LaTeX), **Marker only**. `extract(pdf, out_dir)` runs `marker-pdf` (Surya models) and returns the `.mmd` path; if Marker fails it raises `RuntimeError("Marker failed: …")`, and the upload job ends `FAILED` at stage `extract`. Marker downloads its models to the HuggingFace cache on first run (GPU-fast, CPU-slow-but-correct). Output goes to `docs/extracted/`.
+  - **Remote mode:** with `KBM_EXTRACT_ENDPOINT` set, `extract()` runs Marker on a stateless RunPod Serverless worker (`ops/marker_worker.py`, image `docker/Dockerfile.marker`) instead of locally. The PDF and the result travel via presigned URLs in the `KBM_BACKUP_URL` bucket (`extract-tmp/`, deleted in a `finally`), because job payloads cap at ~10–20 MB. Same return contract, same no-fallback rule: a failed job raises `RuntimeError("Marker failed: …")`. See `SETUP.md §0b`.
+  - **⚠️ There is deliberately no fallback extractor and no math detection — do not add either back.** `pymupdf4llm` used to be both, and was removed. As a *fallback* it indexed "successfully" with every equation flattened to Unicode, so a broken Marker install looked like a working upload while quietly ruining retrieval for that document; a visible failure the family can retry is better. As a *router* ("non-math → pymupdf") it could not work: pymupdf4llm emits **no LaTeX**, so grepping its output for `\frac`/`$$` classifies every math PDF as prose (this mistake was made repeatedly), and on OpenStax Calculus Vol 1 the equations are embedded images, so a Unicode-glyph check finds no math in a calculus textbook either. The cost accepted: a prose-only PDF pays Marker's full runtime. If that ever matters, the only viable pre-check is a layout signal (image/vector-drawing area per page), never a text one.
 - **kbm/chunking.py** — the three splitting strategies (`baseline` = the old `RecursiveCharacterTextSplitter` 400/80; `eqaware` = never split inside `$$…$$`/`$…$`; `eqaware_context` = eqaware plus the sentence before/after each equation) and `assign_chunk_ids`. The equation-blind baseline will cut a `$$…$$` in half; the eqaware variants keep equations atomic (the overlap seed is equation-aware too). Chunk ids are stable within a strategy but **not comparable across strategies** — eval matches by content overlap for that reason.
 - **kbm/latex_norm.py** — `normalize_latex(text)` via pylatexenc, rendering LaTeX to readable glyphs/words (`\theta`→`θ`, `\cos`→`cos`, `\frac{a}{b}`→`a/b`). Used **only** to compute embeddings (see `retrieval.NormalizingEmbeddings`); `page_content` stays raw LaTeX so BM25, the reranker, LLM context, and eval overlap-matching all see the original.
 - **ingest.py** — chunks `.mmd` files via `chunking.CHUNKERS[--chunker]` (default `baseline`) and builds two indexes per user: a BM25 pickle (`bm25_indexes/user_<name>.pkl`, `{"bm25": BM25Okapi, "chunks": [...]}`) and a Chroma collection (`chroma_db/`, collection `user_<name>`). Index paths are **imported from `kbm/retrieval.py`** (which re-exports them from `kbm/config.py`), not redefined here — a second local copy of those constants would mean ingest writing where retrieval never reads. `--embed-model` / `--normalize-latex` select the embedder via `retrieval.load_embeddings` (no more duplicate model constant); returns build stats for the sweep.
@@ -266,6 +297,7 @@ the frontend is still just an HTTP client of it. See `Information_files/DEPLOYME
   - **What deliberately stayed `print()`.** Terminal output a person is reading is not a log: `query.py`, `ingest.py`, `extract.py` and `ops/backup_indexes.py`'s `main()` keep theirs, because routing them through `logging` would prefix them with levels and make them level-suppressible. So do `kbm/config.py`'s device lines — `resolve_device()` is reached from eight entry points, most with no logging configured, and its whole point is that a silent CPU fallback looks identical to success. The converted ones are the eleven that run *inside the API process*, where the configuration is guaranteed: `api/main.py`'s startup banner, `ops/idle_stop.py` (which also settles four-to-stderr-one-to-stdout), and `kbm/telemetry.py`'s dropped-event line — `log.warning`, not `info`, so it still surfaces under the handler-of-last-resort in the CLI and eval contexts that configure nothing.
 - **docker/** — `Dockerfile.gpu`, the deployment artifact. A `node:22-slim` stage builds `web/dist` and only the bundle is copied into the runtime image (no Node on the pod). Otherwise it **is `SETUP.md §1` executed at build time**, which is the point: the environment stops being the residue of a hand-run procedure (reproducible only by *migrating* a pod) and becomes something rebuilt identically on demand. Two details are load-bearing and were both traps in the manual path. The install order — `requirements.txt` first, the cu128 torch/torchvision pair force-reinstalled **last** — is asserted at build by `from torchvision.ops import nms`, so a mismatched pair fails the build instead of the first PDF upload. And Ollama goes to `/usr/local/bin`, **reversing** SETUP's instruction to install it on the volume: that instruction existed only because the container filesystem is wiped on restart, which is untrue of an image. That reversal is what retires `ollama: command not found`. ⚠️ The image pins the CUDA *toolkit*; the pod supplies the *driver*, and Docker does not bridge a major-version gap — check `nvidia-smi` on the target pod.
 - **requirements-eval.txt** — one line (`datasets`), and that is the finding: **there is no eval-only weight in `requirements.txt`.** Everything `evaluation/` imports is already there because serving needs it too (`sympy` included — `kbm/tools/sandbox.py`'s allow-list reaches for it). The coupling ran the other way: `evaluation/calibrate_floor.py` imports `datasets` and nothing declared it, so it worked only because marker-pdf pulled it in transitively and would have died on a clean install. Install *on top of* `requirements.txt`, never instead of it.
+- **docker/Dockerfile.marker** + **ops/marker_worker.py** — the Marker worker for RunPod Serverless, and the first piece of the target layout above. The image holds Marker alone (no API, no Ollama, no UI), installs only Marker's slice of `requirements.txt` **at the same pins** (so the worker extracts like the eval corpus was built), repeats `Dockerfile.gpu`'s torch install-order trap and its build-time `nms` check, and **bakes the surya weights in** via `prefetch_models.prefetch_marker()` so a cold start reads local disk instead of downloading 3–4 GB. The handler reuses `extract.extract_marker` rather than copying it. Files travel as presigned URLs, never in the job payload, because RunPod caps request/response bodies at ~10–20 MB; the client (`extract._extract_remote`) deletes both objects in a `finally` — uploaded documents are not retained — with a 1-day bucket lifecycle rule as the backstop. Endpoint settings: `SETUP.md §0b`. CI builds it as `kbm-marker`.
 - **ops/runpod.py** — `start_pod()` / `stop_pod()`, the RunPod REST calls. `ops/idle_stop.py` stops the pod; `start_pod()` has had **no caller** since the Gradio UI and its always-on CPU pod were removed, and is kept for a future wake host (a static UI cannot hold `RUNPOD_API_KEY`, so waking needs a small server somewhere that is always on). **Credentials are arguments, not imports**, so that host would not need `api/`.
 - **ops/backup_indexes.py** — archives `chroma_db/`, `bm25_indexes/`, `memory/` and `telemetry/` to S3-compatible storage, and **never raises** (same contract as `kbm/telemetry.py`: a failed upload must not fail an ingest the family waited ten minutes for). Called at the end of a successful ingest, **before** the job is marked DONE — `idle_stop` defers only while a job is queued/running, so an archive started after the flip could be killed mid-upload. No-op unless `KBM_BACKUP_URL` is set. It exists because uploaded PDFs are not retained, so the indexes are the only copy (`Information_files/ARCHITECTURE.md §5`), *and* because a network volume does not follow you to another datacenter — with the image reproducible, this archive is the difference between recreating a pod anywhere and asking the family to re-upload their textbooks.
 - **ops/idle_stop.py** — watchdog that stops the pod after `KBM_IDLE_STOP_MINUTES` without a `/chat`. This is the entire cost model: on-demand ~$20/mo vs ~$115/mo always-on. Defers while an ingest job is active. Reads `routes._jobs` and `routes.last_chat_at` **in process**, which is why the API must run `--workers 1` — see `api/` above.
@@ -304,7 +336,7 @@ The same trap caught the index paths: `CHROMA_DIR`/`BM25_DIR` were declared in *
 - Generator bake-off candidates (`EVALUATION.md §12`, all Q4_K_M to match the incumbent's Q4): `hf.co/bartowski/Qwen2.5-Math-7B-Instruct-GGUF:Q4_K_M` (no official Ollama library entry — Ollama pulls the GGUF from HF), `qwen2.5:7b-instruct-q4_K_M`, and `qwen2-math:7b-instruct-q4_K_M` as a library-hosted fallback. Published GSM8K/MATH numbers for all of them are tabulated in `EVALUATION.md §12.2` from one harness (arXiv:2409.12122 Table 3) — **reference for choosing what to test, never evidence for what ships**: wrong distribution, public test sets, unquantized. Note the context windows differ 32×: deepseek-math and Qwen2.5-Math are 4,096, Qwen2.5-Instruct is 131,072, and the serving path spends that budget on retrieved chunks + history.
 - Tool-capable generator: **`qwen3:8b`** — the only pulled model with a `tools` template, and therefore the only way to run agent mode. It is now the default, so **agent mode is on out of the box** and `GET /healthz` reports `protocol: tools` unless something overrides it. `ollama pull qwen3:8b` is no longer optional.
 - Eval-only model: `qwen2:7b` (Ollama) — used by `make_evalset.py` as the *instruct* question-writer and by `eval.py` as the LLM-as-judge. Deliberately **not** deepseek-math (a solver, not a writer; and a model must not grade its own output). Only needed when running the eval harness, not the serving pipeline — `ollama pull qwen2:7b`. ⚠️ It is also the model the agent protocol was first verified on, and it *does* report a `tools` template — its profile sets `tools=False` as policy, not capability, so it cannot quietly become the generator. And when judging Qwen arms in the bake-off, pass `--judge-model` with something non-Qwen: a Qwen judge on Qwen arms is a same-family self-preference risk (`EVALUATION.md §13.3`).
-- Designed to run on a RunPod GPU pod; everything must survive on `/workspace` (persistent volume) between pod restarts — `OLLAMA_MODELS`, `HF_HOME`, and **`DATA_DIR`**. The first two cost a ~10GB re-download if missed; `DATA_DIR` is the one that loses the family's uploaded documents outright, because the container filesystem is wiped on restart and the indexes default to the current directory.
+- **Moving off this** — see *Target layout* above: CPU VPS + RunPod Serverless (Marker) + Modal (generator). Until then: designed to run on a RunPod GPU pod; everything must survive on `/workspace` (persistent volume) between pod restarts — `OLLAMA_MODELS`, `HF_HOME`, and **`DATA_DIR`**. The first two cost a ~10GB re-download if missed; `DATA_DIR` is the one that loses the family's uploaded documents outright, because the container filesystem is wiped on restart and the indexes default to the current directory.
 
 ## Conventions / constraints
 

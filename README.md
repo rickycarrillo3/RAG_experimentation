@@ -32,7 +32,7 @@ PDF → extract.py → .mmd → ingest.py → BM25 + Chroma (per user)
           served by api/ itself                   search again, and run Python)
 ```
 
-- **Extraction** — Marker (LaTeX-faithful), falling back to pymupdf4llm
+- **Extraction** — Marker only (LaTeX-faithful); a failed extraction fails the upload, no fallback
 - **Retrieval** — BM25 + `bge-small` dense, fused with Reciprocal Rank Fusion
 - **Reranking** — `bge-reranker-v2-m3` cross-encoder over the top-20 candidates
 - **Generation** — `qwen3:8b` via Ollama by default; the generator is a
@@ -43,6 +43,48 @@ PDF → extract.py → .mmd → ingest.py → BM25 + Chroma (per user)
 - **Serving** — `api/` is the deployable unit, and it also serves the React UI (`web/dist`)
 - **Isolation** — per-username indexes (a naming convention, **not real auth**), which is
   load-bearing once the model can search: see [`DEPLOYMENT.md §8`](knowledge-base-math/Information_files/DEPLOYMENT.md)
+
+## Where it runs (migration in progress)
+
+Moving off a single RunPod GPU pod. The rule: **state lives on one always-on CPU box;
+GPUs are rented by the second and hold nothing.**
+
+```mermaid
+flowchart LR
+    B["Family browser<br/>React: chat, upload, sources"]
+    V["<b>CPU box · always on</b><br/>FastAPI + site · BM25 · Chroma<br/>bge-small · bge-reranker-v2-m3 (CPU)<br/>agent loop · sandbox<br/>indexes · memory · telemetry<br/><i>planned</i>"]
+    M["<b>Modal</b><br/>qwen3-8B on vLLM<br/>OpenAI-compatible API<br/><i>backend done · app to write</i>"]
+    R["<b>RunPod Serverless</b><br/>Marker: PDF → Markdown+LaTeX<br/><i>code done · deploy pending</i>"]
+    S["<b>Cloudflare R2</b><br/>extract-tmp/ (deleted per job)<br/>index backups<br/><i>code done</i>"]
+
+    B -- "HTTPS + token" --> V
+    V -. "SSE answer stream" .-> B
+    V -- "prompt + tools" --> M
+    M -. "tokens" .-> V
+    V -- "job: two presigned links" --> R
+    R -. "status" .-> V
+    V -- "PDF, backups" --> S
+    S -. ".mmd result" .-> V
+    R <-->|"read PDF / write .mmd"| S
+
+    subgraph NEXT["Next steps"]
+        direction LR
+        N1["1 · R2 bucket"] --> N2["2 · Marker endpoint<br/>on RunPod"] --> N3["3 · Modal app"] --> N4["4 · CPU box,<br/>restore indexes"] --> N5["5 · retire GPU pod"]
+    end
+
+    classDef vps fill:#e3f1e9,stroke:#2f6f4f,color:#17212b
+    classDef modal fill:#fbeadf,stroke:#b5541b,color:#17212b
+    classDef runpod fill:#efe5f8,stroke:#7a3fb0,color:#17212b
+    classDef r2 fill:#e1eef8,stroke:#1f6fa8,color:#17212b
+    class V vps
+    class M modal
+    class R runpod
+    class S r2
+```
+
+Retiring the GPU pod also deletes `ops/idle_stop.py`, `ops/runpod.py` and `docker/Dockerfile.gpu`.
+Details: [`CLAUDE.md`](CLAUDE.md) (Target layout), [`SETUP.md §0b`](knowledge-base-math/SETUP.md),
+[`DEPLOYMENT.md`](knowledge-base-math/Information_files/DEPLOYMENT.md).
 
 ## Getting started
 

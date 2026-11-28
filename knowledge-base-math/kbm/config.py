@@ -28,8 +28,15 @@ Env vars
     KBM_TOOLS         1/0 = force NATIVE tool calling on/off (default: per llm_profiles).
                       Wins over KBM_TIR — a model gets one protocol, never both.
     KBM_KEEP_ALIVE    how long Ollama holds the weights   (default: 30m)
+    KBM_LLM_BACKEND   ollama | openai (any OpenAI-compatible host) (default: ollama)
+    KBM_LLM_BASE_URL  the OpenAI-compatible endpoint, e.g. https://openrouter.ai/api/v1
+    KBM_LLM_API_KEY   its key (never logged)
+    KBM_LLM_EXTRA_BODY JSON merged into every request body — how thinking is turned off
+                      differs per host (default: vLLM's chat_template_kwargs when the
+                      profile says think=False)
 """
 
+import json
 import os
 
 from kbm.llm_profiles import profile_for, vision_profile_for
@@ -60,6 +67,17 @@ IMAGES_DIR = os.environ.get("KBM_IMAGES_DIR") or os.path.join(DATA_DIR, "doc_ima
 # Defaults to the local daemon, which is the pod layout (app and Ollama on the same
 # box, sharing the GPU). Set it to point the app at a separate inference host.
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
+
+# ── Or a hosted, OpenAI-compatible endpoint ────────────────────────────────────
+# "openai" means the wire protocol, not the vendor: any host serving the same open
+# weights (OpenRouter, DeepInfra, a vLLM box). KBM_LLM_MODEL is then the HOST's model
+# name (e.g. qwen/qwen3-8b), and llm_profiles still matches it by substring.
+# Ollama stays the default so the eval harness and local dev are unchanged.
+LLM_BACKEND = os.environ.get("KBM_LLM_BACKEND", "ollama").strip().lower()
+if LLM_BACKEND not in ("ollama", "openai"):
+    raise ValueError(f"KBM_LLM_BACKEND must be 'ollama' or 'openai', got {LLM_BACKEND!r}")
+LLM_BASE_URL = os.environ.get("KBM_LLM_BASE_URL", "")
+LLM_API_KEY = os.environ.get("KBM_LLM_API_KEY", "")
 
 # ── Which generator, and what it needs ─────────────────────────────────────────
 # This lived as a literal in kbm/retrieval.py, which was fine while there was one model and
@@ -166,10 +184,22 @@ TOOLS_ENABLED = _flag("KBM_TOOLS", PROFILE.tools)
 # Whether the generator may run Python via kbm/tools/tir.py + kbm/tools/sandbox.py. Off for any model without
 # TIR training: asked for a ```python block, deepseek-math writes prose about Python.
 # Also off whenever native tools are on — see above.
-TIR_ENABLED = False if TOOLS_ENABLED else _flag("KBM_TIR", PROFILE.tir)
+#
+# Also off on a hosted backend: TIR (like continuation) resumes INSIDE the assistant turn
+# by re-sending it as a trailing prefill, and Ollama continues that message. An
+# OpenAI-compatible host instead starts a fresh assistant turn after it — the model would
+# restate its answer rather than read the ```output block. Native tools are unaffected:
+# each tool result is a new turn by design.
+TIR_ENABLED = False if (TOOLS_ENABLED or LLM_BACKEND == "openai") else _flag("KBM_TIR", PROFILE.tir)
 
 # Qwen3-style thinking mode. None means the model has none and the knob is not sent.
 THINK = PROFILE.think
+# Hosted only. Ollama takes `think` as a field; OpenAI-compatible hosts have no standard
+# one. vLLM-based hosts read chat_template_kwargs; OpenRouter wants {"reasoning":
+# {"enabled": false}} — set KBM_LLM_EXTRA_BODY for those.
+LLM_EXTRA_BODY = json.loads(os.environ.get("KBM_LLM_EXTRA_BODY") or "null") or (
+    {"chat_template_kwargs": {"enable_thinking": False}} if THINK is False else None
+)
 # Keep this >= KBM_IDLE_STOP_MINUTES: a keep-alive shorter than the idle window unloads
 # the model while the pod keeps billing, so the next question pays a reload for nothing.
 KEEP_ALIVE = os.environ.get("KBM_KEEP_ALIVE", "30m")

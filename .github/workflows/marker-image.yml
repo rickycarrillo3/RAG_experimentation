@@ -1,0 +1,79 @@
+# Build the Marker worker image (RunPod Serverless) — only when something it contains
+# changes. Kept out of build.yml because that workflow runs on every push, and this image
+# re-downloads ~3.2GB of surya weights whenever GitHub's 10GB Actions cache has evicted
+# it, which with two multi-GB images is most of the time.
+#
+# Tags: `sha-<short>` on every build is the one to deploy — RunPod caches images by tag,
+# so pointing the endpoint at a moving `main` leaves running workers on whatever version
+# they first pulled. `main` and `vX.Y.Z` (from git tags) are conveniences.
+
+name: marker-image
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]          # path filters do not apply to tag pushes: a release always builds
+    paths:
+      - knowledge-base-math/docker/Dockerfile.marker
+      - knowledge-base-math/ops/marker_worker.py
+      - knowledge-base-math/ops/__init__.py
+      - knowledge-base-math/extract.py
+      - knowledge-base-math/prefetch_models.py
+      - knowledge-base-math/requirements.txt
+      - .github/workflows/marker-image.yml
+  pull_request:
+    paths:  # same list as above — keep in sync
+      - knowledge-base-math/docker/Dockerfile.marker
+      - knowledge-base-math/ops/marker_worker.py
+      - knowledge-base-math/ops/__init__.py
+      - knowledge-base-math/extract.py
+      - knowledge-base-math/prefetch_models.py
+      - knowledge-base-math/requirements.txt
+      - .github/workflows/marker-image.yml
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  CONTEXT: knowledge-base-math
+
+jobs:
+  marker-image:
+    name: Marker worker image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      # CUDA base + cu128 torch + baked-in weights; reclaim runner disk first (build.yml
+      # explains the ENOSPC trap this avoids).
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          df -h /
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository }}/kbm-marker
+          tags: |
+            type=sha,prefix=sha-
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.CONTEXT }}
+          file: ${{ env.CONTEXT }}/docker/Dockerfile.marker
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=marker
+          cache-to: type=gha,mode=max,scope=marker
