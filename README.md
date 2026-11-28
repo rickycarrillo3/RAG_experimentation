@@ -50,8 +50,8 @@ Moving off a single RunPod GPU pod. The rule: **state lives on one always-on CPU
 GPUs are rented by the second and hold nothing.**
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/hosting-map-dark.svg">
-  <img alt="Hosting map: the browser talks to an always-on CPU box, which calls Modal for generation, RunPod Serverless for PDF extraction, and Cloudflare R2 for transient files and index backups" src="assets/hosting-map-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hosting-map-dark.svg?v=2">
+  <img alt="Hosting map: the browser talks to an always-on CPU box, which calls Modal for generation, RunPod Serverless for PDF extraction, and Cloudflare R2 for transient files and index backups" src="assets/hosting-map-light.svg?v=2">
 </picture>
 
 Retiring the GPU pod also deletes `ops/idle_stop.py`, `ops/runpod.py` and `docker/Dockerfile.gpu`.
