@@ -49,33 +49,10 @@ PDF → extract.py → .mmd → ingest.py → BM25 + Chroma (per user)
 Moving off a single RunPod GPU pod. The rule: **state lives on one always-on CPU box;
 GPUs are rented by the second and hold nothing.**
 
-```mermaid
-flowchart LR
-    B["Family browser<br/>React: chat, upload, sources"]
-    V["<b>CPU box · always on</b><br/>FastAPI + site · BM25 · Chroma<br/>bge-small · bge-reranker-v2-m3 (CPU)<br/>agent loop · sandbox<br/>indexes · memory · telemetry<br/><i>planned</i>"]
-    M["<b>Modal</b><br/>qwen3-8B on vLLM<br/>OpenAI-compatible API<br/><i>backend done · app to write</i>"]
-    R["<b>RunPod Serverless</b><br/>Marker: PDF → Markdown+LaTeX<br/><i>code done · deploy pending</i>"]
-    S["<b>Cloudflare R2</b><br/>extract-tmp/ (deleted per job)<br/>index backups<br/><i>code done</i>"]
-
-    B -- "HTTPS + token" --> V
-    V -. "SSE answer stream" .-> B
-    V -- "prompt + tools" --> M
-    M -. "tokens" .-> V
-    V -- "job: two presigned links" --> R
-    R -. "status" .-> V
-    V -- "PDF, backups" --> S
-    S -. ".mmd result" .-> V
-    R <-->|"read PDF / write .mmd"| S
-
-    classDef vps fill:#e3f1e9,stroke:#2f6f4f,color:#17212b
-    classDef modal fill:#fbeadf,stroke:#b5541b,color:#17212b
-    classDef runpod fill:#efe5f8,stroke:#7a3fb0,color:#17212b
-    classDef r2 fill:#e1eef8,stroke:#1f6fa8,color:#17212b
-    class V vps
-    class M modal
-    class R runpod
-    class S r2
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hosting-map-dark.svg">
+  <img alt="Hosting map: the family browser talks to an always-on CPU box, which calls Modal for generation, RunPod Serverless for PDF extraction, and Cloudflare R2 for transient files and index backups" src="assets/hosting-map-light.svg">
+</picture>
 
 Retiring the GPU pod also deletes `ops/idle_stop.py`, `ops/runpod.py` and `docker/Dockerfile.gpu`.
 Details: [`CLAUDE.md`](CLAUDE.md) (Target layout), [`SETUP.md §0b`](knowledge-base-math/SETUP.md),
