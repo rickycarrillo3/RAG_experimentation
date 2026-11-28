@@ -67,11 +67,6 @@ flowchart LR
     S -. ".mmd result" .-> V
     R <-->|"read PDF / write .mmd"| S
 
-    subgraph NEXT["Next steps"]
-        direction LR
-        N1["1 · R2 bucket"] --> N2["2 · Marker endpoint<br/>on RunPod"] --> N3["3 · Modal app"] --> N4["4 · CPU box,<br/>restore indexes"] --> N5["5 · retire GPU pod"]
-    end
-
     classDef vps fill:#e3f1e9,stroke:#2f6f4f,color:#17212b
     classDef modal fill:#fbeadf,stroke:#b5541b,color:#17212b
     classDef runpod fill:#efe5f8,stroke:#7a3fb0,color:#17212b
