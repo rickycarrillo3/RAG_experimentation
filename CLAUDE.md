@@ -122,7 +122,49 @@ state and GPUs are being separated. **Nothing stateful may live on a GPU host.**
 Once all four land, `ops/idle_stop.py`, `ops/runpod.py`, `docker/Dockerfile.gpu` and the
 GPU half of `startup.sh` are deleted, not kept. The reranker stays `bge-reranker-v2-m3` so
 the 0.15 floor holds; CPU rerank is ~2 s at pool=20 on an M1 Pro, projected 3–5 s on a
-2-core cloud box (`DEPLOYMENT_OPTIONS.md §2`) — rent ≥4 dedicated cores.
+2-core cloud box — rent ≥4 dedicated cores.
+
+**Why this layout — the measurements behind it** (2026-10, Apple M1 Pro 8-core 16 GB,
+CPU-only, through the repo's own loaders; `evaluation/rerank_cpu_bench.py` re-measures the
+reranker on target hardware). The M1 Pro's unified memory makes these a *floor* for a
+cloud VPS, not a typical figure.
+
+| Stage | GPU (A5000, `LATENCY.md`) | CPU (M1 Pro) |
+|---|---|---|
+| BM25 + dense + RRF | ~20 ms | already CPU |
+| Query embed (bge-small) | few ms | 17.6 ms |
+| Rerank pool=20 / 10 / 5 | ~850 ms | 1,990 / 1,072 / 589 ms |
+| Prefill, 1.9k–3.4k tok | ~7 s cold, 47 ms warm-cache | **40–71 s** (47.7 tok/s) |
+| Decode | 26 tok/s | 21.7 tok/s |
+| Embedder + reranker resident | 2.7 GB VRAM | 1.66 GB RSS |
+
+- **Retrieval on CPU is fine; generation on CPU is dead, and prefill is why, not decode.**
+  RAG fills the prompt with retrieved chunks, so first-token latency on CPU is 40–71 s
+  before any output. More cores do not close that gap. Never propose CPU generation.
+- **Reranker thread scaling flattens after ~2 cores** (pool=20: 1t 4,280 ms, 2t 2,265,
+  4t 2,243, 8t 1,990): it is memory-bandwidth-bound. When re-measuring, set
+  `OMP_NUM_THREADS`/`MKL_NUM_THREADS` **before** importing torch;
+  `torch.set_num_threads()` after the import gave a bogus ~12 s at every count.
+- **Levers if CPU rerank is too slow**, in order: `RERANK_TOP_C` 20→10 (halves the time
+  *and* the pool the reranker can reorder, so check recall@pool in `EVALUATION.md` first),
+  then ONNX int8 (2–4×). ⚠️ Quantising or swapping the reranker invalidates
+  `KBM_RELEVANCE_FLOOR`, so re-run `evaluation/calibrate_floor.py`.
+- ⚠️ **Scale-to-zero generation loses the KV cache.** `LATENCY.md`'s 7,358 ms → 47 ms
+  prefix-cache win is a property of a *resident* process. A worker that scales to zero
+  pays a cold ~7 s prefill on every message (~+30% billed GPU seconds). Modal's idle
+  timeout is a dial: short means cheap with a cold prefill every message; long means fast
+  follow-ups, but on short conversations the idle tail costs more than the answers. Set it
+  from the session shape in `kbm/telemetry.py`.
+- **Per-message cost** ≈ 22 GPU-s (no cache hit): ~$0.004–0.007/message on L4/A10G-class
+  serverless, i.e. ~$3–20/mo at 20–100 msg/day. Modal's $30/mo free credit plausibly
+  covers it; prototype on that, but don't treat it as a permanent price. A Marker run
+  costs ~$0.02–0.07 per textbook (0.3–1 s/page). Rates are from a 2026-10 survey and
+  change; re-check them before relying on these numbers.
+- **Free hosted inference** (Groq, Cerebras, Mistral free tiers, all open weights) is the
+  cost floor and a possible fallback generator, **not the backbone**: no arbitrary model
+  tag (breaks `llm_profiles.py` and the bake-off), no fine-tuning, and volatile limits.
+- **Oracle Always Free** (cut to 2 OCPU / 12 GB on 2026-06-15) reclaims idle instances
+  and is often out of ARM capacity. Never keep the only copy of anything there.
 
 ```bash
 # Build (from knowledge-base-math/). CI does this too — .github/workflows/build.yml
