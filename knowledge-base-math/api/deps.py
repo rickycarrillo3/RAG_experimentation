@@ -16,9 +16,18 @@ import threading
 import httpx
 from fastapi import Header, HTTPException, status
 from langchain_ollama import ChatOllama
+from langchain_openai import ChatOpenAI
 
 from kbm import retrieval
-from kbm.config import OLLAMA_BASE_URL, VISION_OLLAMA_MODEL, VISION_PROFILE
+from kbm.config import (
+    LLM_API_KEY,
+    LLM_BACKEND,
+    LLM_BASE_URL,
+    LLM_EXTRA_BODY,
+    OLLAMA_BASE_URL,
+    VISION_OLLAMA_MODEL,
+    VISION_PROFILE,
+)
 from kbm.retrieval import BM25_DIR, OLLAMA_MODEL, load_embeddings, load_reranker
 from kbm.tools import agent
 
@@ -82,6 +91,32 @@ def _model_supports_tools(model: str) -> bool | None:
         return None
 
 
+def _hosted_llm() -> ChatOpenAI:
+    """The generator on an OpenAI-compatible host (KBM_LLM_BACKEND=openai).
+
+    No num_ctx and no keep_alive: the host owns the window and residency. No /api/show
+    probe either — there is no standard capability endpoint, so the profile's `tools`
+    is trusted; a host whose model lacks tool support fails the first agent answer loudly
+    (an SSE error frame), which is what the `tools` smoke check in the plan is for.
+    """
+    if not (LLM_BASE_URL and LLM_API_KEY):
+        raise RuntimeError("KBM_LLM_BACKEND=openai needs KBM_LLM_BASE_URL and KBM_LLM_API_KEY")
+    return ChatOpenAI(
+        model=OLLAMA_MODEL,
+        base_url=LLM_BASE_URL,
+        api_key=LLM_API_KEY,
+        temperature=0,
+        max_tokens=NUM_PREDICT,
+        # langchain-openai sends the cap above as `max_completion_tokens`, which some
+        # OpenAI-compatible servers ignore (Ollama's /v1 does — measured: a 40-token cap
+        # produced 767 tokens). The legacy field too, so the cap holds on every host.
+        # Thinking off, in whatever dialect this host speaks — see config.LLM_EXTRA_BODY.
+        extra_body={"max_tokens": NUM_PREDICT, **(LLM_EXTRA_BODY or {})},
+        # Token counts on the last chunk, for routes._pass_record / telemetry.
+        stream_usage=True,
+    )
+
+
 class Models:
     """Lazily-built singletons, so importing this module stays cheap (tests, CLI tools)."""
 
@@ -110,6 +145,8 @@ class Models:
                 self.embeddings = load_embeddings()
             if self.reranker is None:
                 self.reranker = load_reranker()
+            if self.llm is None and LLM_BACKEND == "openai":
+                self.llm = _hosted_llm()
             if self.llm is None:
                 self.llm = ChatOllama(
                     model=OLLAMA_MODEL,
@@ -154,7 +191,8 @@ class Models:
                     reasoning=THINK,
                 )
             if TOOLS_ENABLED and self.llm_tools is None:
-                supported = _model_supports_tools(OLLAMA_MODEL)
+                supported = (_model_supports_tools(OLLAMA_MODEL)
+                             if LLM_BACKEND == "ollama" else None)
                 if supported is False:
                     # Loud, and then carry on serving. An unusable /chat is a worse
                     # outcome than a downgraded one, and the operator who set KBM_TOOLS

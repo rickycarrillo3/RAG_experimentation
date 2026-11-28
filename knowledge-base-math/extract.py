@@ -22,6 +22,15 @@ artifacts alongside the .mmd:
     working with no Ollama server running (it is tested independently, and the frozen
     eval corpus in docs/extracted/ is built this way).
 
+Remote mode: with KBM_EXTRACT_ENDPOINT set, Marker runs on a RunPod Serverless worker
+(ops/marker_worker.py) instead of this machine, so the always-on host needs no GPU. Files
+travel through the KBM_BACKUP_URL bucket under extract-tmp/ and are deleted afterwards.
+
+    KBM_EXTRACT_ENDPOINT     RunPod Serverless endpoint id (unset = run Marker locally)
+    KBM_EXTRACT_TIMEOUT_MIN  give up (and cancel the job) after this long (default 30)
+    RUNPOD_API_KEY           to start/poll the job
+    KBM_BACKUP_URL / KBM_BACKUP_ENDPOINT / AWS_*   the bucket (see ops/backup_indexes.py)
+
 Usage:
     python extract.py docs/raw/textbook.pdf
 """
@@ -33,6 +42,8 @@ import json
 import os
 import re
 import sys
+import time
+import uuid
 
 
 EXTRACTED_DIR = "docs/extracted"
@@ -109,6 +120,76 @@ def extract_marker(pdf_path: str, out_dir: str) -> tuple[str, list[dict]]:
     return out_path, raw_images
 
 
+EXTRACT_ENDPOINT = os.environ.get("KBM_EXTRACT_ENDPOINT", "").strip()
+EXTRACT_TIMEOUT_S = 60 * float(os.environ.get("KBM_EXTRACT_TIMEOUT_MIN", "30"))
+RUNPOD_SERVERLESS_API = "https://api.runpod.ai/v2"
+
+
+def _extract_remote(pdf_path: str, out_dir: str) -> tuple[str, list[dict]]:
+    """extract_marker()'s contract, run on the RunPod Serverless worker. Raises on failure.
+
+    The PDF and the result go through the bucket as presigned URLs because RunPod caps
+    job payloads at ~10-20 MB. Both objects are deleted in `finally`: uploaded documents
+    are not retained (Information_files/DEPLOYMENT.md §7) — a 1-day lifecycle rule on
+    extract-tmp/ is the backstop for a process killed before `finally` runs.
+    """
+    import gzip
+
+    import httpx
+
+    from ops.backup_indexes import BACKUP_URL, _client, _parse_url
+
+    api_key = os.environ.get("RUNPOD_API_KEY", "")
+    if not (BACKUP_URL and api_key):
+        raise RuntimeError("remote extraction needs KBM_BACKUP_URL (the bucket) and RUNPOD_API_KEY")
+    bucket, prefix = _parse_url(BACKUP_URL)
+    base = f"{prefix}/extract-tmp/{uuid.uuid4().hex}" if prefix else f"extract-tmp/{uuid.uuid4().hex}"
+    pdf_key, result_key = f"{base}/input.pdf", f"{base}/result.json.gz"
+    s3 = _client()
+    headers = {"Authorization": f"Bearer {api_key}"}
+    api = f"{RUNPOD_SERVERLESS_API}/{EXTRACT_ENDPOINT}"
+    try:
+        s3.upload_file(pdf_path, bucket, pdf_key)
+        presign = lambda op, key: s3.generate_presigned_url(  # noqa: E731
+            op, Params={"Bucket": bucket, "Key": key}, ExpiresIn=int(EXTRACT_TIMEOUT_S) + 3600)
+        r = httpx.post(f"{api}/run", headers=headers, timeout=30, json={"input": {
+            "pdf_url": presign("get_object", pdf_key),
+            "result_url": presign("put_object", result_key),
+            "filename": os.path.basename(pdf_path),
+        }})
+        r.raise_for_status()
+        job_id = r.json()["id"]
+
+        deadline = time.monotonic() + EXTRACT_TIMEOUT_S
+        while True:
+            time.sleep(5)
+            st = httpx.get(f"{api}/status/{job_id}", headers=headers, timeout=30).json()
+            status = st.get("status")
+            if status == "COMPLETED":
+                break
+            if status in ("FAILED", "CANCELLED", "TIMED_OUT"):
+                raise RuntimeError(f"worker job {status}: {st.get('error') or st.get('output')}")
+            if time.monotonic() > deadline:
+                httpx.post(f"{api}/cancel/{job_id}", headers=headers, timeout=30)
+                raise RuntimeError(f"worker job still {status} after {EXTRACT_TIMEOUT_S / 60:.0f} min — cancelled")
+
+        body = s3.get_object(Bucket=bucket, Key=result_key)["Body"].read()
+        result = json.loads(gzip.decompress(body))
+    finally:
+        for key in (pdf_key, result_key):
+            try:
+                s3.delete_object(Bucket=bucket, Key=key)
+            except Exception as e:  # noqa: BLE001 - cleanup must not mask the real error
+                print(f"WARNING: could not delete s3://{bucket}/{key}: {e}")
+
+    os.makedirs(out_dir, exist_ok=True)
+    stem = os.path.splitext(os.path.basename(pdf_path))[0]
+    out_path = os.path.join(out_dir, f"{stem}.mmd")
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(result["mmd"])
+    return out_path, result["images"]
+
+
 def extract(pdf_path: str, out_dir: str = EXTRACTED_DIR) -> str:
     """Extract a PDF with Marker; return the .mmd path. Raises if Marker fails.
 
@@ -117,9 +198,11 @@ def extract(pdf_path: str, out_dir: str = EXTRACTED_DIR) -> str:
     if not os.path.exists(pdf_path):
         raise FileNotFoundError(f"PDF not found: {pdf_path}")
 
-    print(f"[marker] Extracting {os.path.basename(pdf_path)} (LaTeX-faithful; slow on CPU)...")
+    where = "remote GPU worker" if EXTRACT_ENDPOINT else "LaTeX-faithful; slow on CPU"
+    print(f"[marker] Extracting {os.path.basename(pdf_path)} ({where})...")
     try:
-        out_path, raw_images = extract_marker(pdf_path, out_dir)
+        run = _extract_remote if EXTRACT_ENDPOINT else extract_marker
+        out_path, raw_images = run(pdf_path, out_dir)
     except Exception as e:
         raise RuntimeError(f"Marker failed: {type(e).__name__}: {e}") from e
     _write_raw_images(out_path, raw_images)

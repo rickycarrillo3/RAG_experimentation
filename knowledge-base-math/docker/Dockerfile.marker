@@ -1,0 +1,66 @@
+# docker/Dockerfile.marker — Marker as a RunPod Serverless worker (ops/marker_worker.py).
+#
+# The GPU half of ingest, and nothing else: no API, no Ollama, no UI, no indexes. It takes
+# a PDF by URL and returns Markdown+LaTeX by URL, holding no state, so RunPod can start it
+# on any free GPU — which is what ends pod migrations for ingest.
+#
+# Build (from knowledge-base-math/):
+#     docker build -f docker/Dockerfile.marker -t ghcr.io/<owner>/kbm-marker:latest .
+#
+# Same CUDA base and same torch/torchvision install-order trap as Dockerfile.gpu — read
+# the comments there before changing either. The CUDA-toolkit-vs-driver caveat applies
+# too: pick GPUs on the endpoint whose driver supports CUDA 12.x.
+
+ARG CUDA_IMAGE=nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04
+FROM ${CUDA_IMAGE}
+
+ARG TORCH_VERSION=2.11.0
+ARG TORCHVISION_VERSION=0.26.0
+ARG CUDA_INDEX=cu128
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PATH=/opt/venv/bin:$PATH \
+    # Where surya keeps Marker's weights (~3.2GB). NOT the HuggingFace cache: surya
+    # downloads from models.datalab.to into its own MODEL_CACHE_DIR (pydantic setting,
+    # default ~/.cache/datalab/models), so HF_HOME has no effect on it. Pinned to a fixed
+    # path inside the image — there is no volume — so a cold start reads local disk.
+    MODEL_CACHE_DIR=/opt/marker-models
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        python3 python3-venv python3-pip ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/venv && pip install --upgrade pip
+
+WORKDIR /app
+
+# Only Marker's slice of requirements.txt, at the SAME pins, so the worker extracts with
+# the marker-pdf version the eval corpus and the API host were built against.
+COPY requirements.txt ./
+RUN pip install $(grep -E '^(marker-pdf|pillow|httpx)\b' requirements.txt | sed 's/#.*//') runpod
+
+# The CUDA pair LAST (Dockerfile.gpu explains why), then re-pin Pillow, then prove the
+# pair matches at build time rather than on the first upload.
+RUN pip install --force-reinstall \
+        torch==${TORCH_VERSION}+${CUDA_INDEX} \
+        torchvision==${TORCHVISION_VERSION}+${CUDA_INDEX} \
+        --index-url https://download.pytorch.org/whl/${CUDA_INDEX}
+RUN pip install "pillow<11.0.0"
+RUN python -c "import torch, torchvision; from torchvision.ops import nms" && pip check
+
+# Bake the surya/Marker weights in. Through prefetch_models.py — the one prefetch
+# implementation (CLAUDE.md) — so the image holds exactly the files extract.py will load.
+COPY prefetch_models.py ./
+#
+# This layer sits AFTER the pip layers on purpose: bumping marker-pdf/surya invalidates it
+# and refetches, which is right (weights are versioned with surya), while editing
+# extract.py or the worker below rebuilds only the tiny layers after it.
+RUN python -c "import sys, prefetch_models as p; sys.exit(1 if p.prefetch_marker() else 0)" \
+    && test -n "$(ls -A "$MODEL_CACHE_DIR")" \
+    && du -sh "$MODEL_CACHE_DIR"
+
+COPY extract.py ./
+COPY ops/__init__.py ops/marker_worker.py ./ops/
+
+CMD ["python", "-m", "ops.marker_worker"]

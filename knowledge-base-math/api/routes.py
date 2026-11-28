@@ -24,7 +24,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from kbm import images as kbm_images
 from kbm import memory as kbm_memory
 from kbm import retrieval, telemetry
-from kbm.config import OLLAMA_BASE_URL
+from kbm.config import LLM_BACKEND, OLLAMA_BASE_URL
 from kbm.retrieval import OLLAMA_MODEL, chunk_id
 from kbm.tools import agent, sandbox, tir
 from ops.backup_indexes import backup_indexes
@@ -411,25 +411,28 @@ async def _chat_stream(user: str, req: ChatRequest):
             produced = ""
             calls: list[dict] = []
             seen_calls: set[tuple] = set()
+            # Only chunks carrying tool-call fragments are merged. Ollama sends a whole
+            # call on one chunk; an OpenAI-compatible host streams the JSON args across
+            # many, and a single fragment parses to a call with args={} — reading calls
+            # per chunk would run run_python with no code. Merging is right for both
+            # (index-less Ollama calls stay separate; verified on langchain-core 1.8).
+            call_acc = None
 
             stream = (models.llm_tools if models.tools_enabled else models.llm)
             t_pass = time.perf_counter()
             meta: dict = {}
             async for chunk in stream.astream(messages, stop=stop_words):
-                done_reason = chunk.response_metadata.get("done_reason") or done_reason
-                if "eval_count" in chunk.response_metadata:
-                    meta = chunk.response_metadata
-                for tc in (getattr(chunk, "tool_calls", None) or []):
-                    # Deduped on (name, args) and NEVER on id: langchain_ollama mints a
-                    # fresh uuid4 every time it parses a response (chat_models.py:218), so
-                    # the id is a runtime artefact, not the model's. If Ollama ever
-                    # repeated a tool_calls block on the terminal chunk, id-keyed dedupe
-                    # would run the program twice. Measured on qwen2:7b it does not — but
-                    # this costs nothing and the failure it prevents is a double execution.
-                    key = (tc["name"], json.dumps(tc.get("args") or {}, sort_keys=True))
-                    if key not in seen_calls:
-                        seen_calls.add(key)
-                        calls.append(tc)
+                rm = chunk.response_metadata
+                # Ollama says done_reason, OpenAI-compatible hosts say finish_reason; both
+                # use "length" for a cut-off, which is all the arms below compare against.
+                done_reason = rm.get("done_reason") or rm.get("finish_reason") or done_reason
+                if "eval_count" in rm:
+                    meta = rm
+                elif chunk.usage_metadata:  # hosted: token counts, no durations
+                    meta = {"prompt_eval_count": chunk.usage_metadata.get("input_tokens"),
+                            "eval_count": chunk.usage_metadata.get("output_tokens")}
+                if chunk.tool_call_chunks:
+                    call_acc = chunk if call_acc is None else call_acc + chunk
                 text = echo.feed(str(chunk.text))
                 if not text:
                     continue
@@ -446,6 +449,18 @@ async def _chat_stream(user: str, req: ChatRequest):
                 shown += visible
                 answer += visible
                 yield _sse("token", TokenEvent(text=visible))
+
+            for tc in (call_acc.tool_calls if call_acc is not None else []):
+                # Deduped on (name, args) and NEVER on id: langchain_ollama mints a
+                # fresh uuid4 every time it parses a response (chat_models.py:218), so
+                # the id is a runtime artefact, not the model's. If Ollama ever
+                # repeated a tool_calls block on the terminal chunk, id-keyed dedupe
+                # would run the program twice. Measured on qwen2:7b it does not — but
+                # this costs nothing and the failure it prevents is a double execution.
+                key = (tc["name"], json.dumps(tc.get("args") or {}, sort_keys=True))
+                if key not in seen_calls:
+                    seen_calls.add(key)
+                    calls.append(tc)
 
             generated += produced
             pass_log.append(_pass_record(meta, t_pass - t_start, time.perf_counter() - t_pass,
@@ -1076,6 +1091,10 @@ async def healthz():
     before the model is loaded, and a client that pings only for HTTP 200 will fire its
     first question into a ~20s model load and look broken.
     """
+    if LLM_BACKEND == "openai":
+        # A hosted model is always "resident"; there is no /api/ps to ask.
+        return Health(model=OLLAMA_MODEL, model_loaded=models.llm is not None,
+                      retrieval_ready=models.ready, protocol=models.protocol)
     loaded = False
     try:
         import httpx

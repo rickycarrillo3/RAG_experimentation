@@ -61,6 +61,26 @@ for the weights. Set `KBM_BACKUP_URL` *before* you need that second row.
 
 ---
 
+## 0b. Marker on RunPod Serverless (ingest without a GPU on the API host)
+
+`docker/Dockerfile.marker` is the Marker worker alone (`ops/marker_worker.py`), with the
+surya weights baked in. CI pushes it as `ghcr.io/<owner>/<repo>/kbm-marker`. In the RunPod
+console → Serverless → New Endpoint, from that image:
+
+| Setting | Value | Why |
+|---|---|---|
+| GPU | 16 GB+ (A4000 / L4), CUDA 12.x driver | Marker peaks ~3–5 GB; the image pins a 12.8 toolkit |
+| Min / max workers | 0 / 1 | scale to zero; one Marker at a time |
+| Idle timeout | ~5 s | uploads are rare, so a warm worker is billed for nothing |
+| Execution timeout | 30 min | a long textbook; match `KBM_EXTRACT_TIMEOUT_MIN` |
+| FlashBoot | on | shorter cold starts |
+
+On the API host set `KBM_EXTRACT_ENDPOINT=<endpoint id>`, `RUNPOD_API_KEY` and the
+`KBM_BACKUP_URL`/`KBM_BACKUP_ENDPOINT`/`AWS_*` bucket (Cloudflare R2's free tier works).
+Add a lifecycle rule deleting `extract-tmp/` objects after 1 day: the client deletes
+them itself, and the rule covers a process killed mid-job. Check it with
+`python extract.py some.pdf`, which takes the same remote path as an upload.
+
 ## 1. One-time pod setup (manual — the fallback path)
 
 > Prefer §0. Everything here is what `docker/Dockerfile.gpu` already does, in the same

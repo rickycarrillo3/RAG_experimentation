@@ -19,6 +19,7 @@ langchain-text-splitters
 langchain-huggingface
 langchain-chroma
 langchain-ollama
+langchain-openai
 chromadb
 rank-bm25
 sentence-transformers
