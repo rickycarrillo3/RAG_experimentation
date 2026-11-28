@@ -1047,8 +1047,8 @@ opened. The complete license is preserved in
         </g>
 
         <!-- Components -->
-        <g id="node-browser" data-node-id="browser" data-node-label="Family browser" tabindex="0" role="button" aria-label="Focus Family browser, React: chat, upload, sources, Architecture component" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="React: chat, upload, sources" data-node-context="Architecture component">
-          <title>Family browser · React: chat, upload, sources · Architecture component</title>
+        <g id="node-browser" data-node-id="browser" data-node-label="Browser" tabindex="0" role="button" aria-label="Focus Browser, React: chat, upload, sources, Architecture component" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="React: chat, upload, sources" data-node-context="Architecture component">
+          <title>Browser · React: chat, upload, sources · Architecture component</title>
           <rect x="40" y="214" width="185" height="60" rx="8" class="c-mask"/>
           <rect x="40" y="214" width="185" height="60" rx="8" class="c-frontend" data-animate="node" style="--step: 0; --flow-node-name: archify-relay-node-0;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(46 220) scale(0.6875)">
@@ -1057,12 +1057,12 @@ opened. The complete license is preserved in
             <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
-          <text data-node-label="" x="132.5" y="242" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">Family browser</text>
+          <text data-node-label="" x="132.5" y="242" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">Browser</text>
         <text x="132.5" y="258" class="t-muted" font-size="10.5" text-anchor="middle">React: chat, upload, sources</text>
         </g>
 
-        <g id="node-cpu" data-node-id="cpu" data-node-label="CPU box · always on" tabindex="0" role="button" aria-label="Focus CPU box · always on, API + site, retrieval, reranker, sandbox, all indexes, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="API + site, retrieval, reranker, sandbox, all indexes" data-node-tag="planned" data-node-context="Architecture component" data-emphasis="">
-          <title>CPU box · always on · API + site, retrieval, reranker, sandbox, all indexes · Architecture component · planned</title>
+        <g id="node-cpu" data-node-id="cpu" data-node-label="CPU box · always on" tabindex="0" role="button" aria-label="Focus CPU box · always on, API + site, retrieval, reranker, sandbox, all indexes, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="API + site, retrieval, reranker, sandbox, all indexes" data-node-tag="Planned" data-node-context="Architecture component" data-emphasis="">
+          <title>CPU box · always on · API + site, retrieval, reranker, sandbox, all indexes · Architecture component · Planned</title>
           <rect x="368.6" y="208" width="256" height="72" rx="8" class="c-mask"/>
           <rect x="368.6" y="208" width="256" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(374.6 214) scale(0.6875)">
@@ -1070,11 +1070,11 @@ opened. The complete license is preserved in
           </g>
           <text data-node-label="" x="496.6" y="242" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">CPU box · always on</text>
         <text x="496.6" y="258" class="t-muted" font-size="7.7" text-anchor="middle">API + site, retrieval, reranker, sandbox, all indexes</text>
-        <text x="496.6" y="272" class="t-backend" font-size="7" text-anchor="middle">planned</text>
+        <text x="496.6" y="272" class="t-backend" font-size="7" text-anchor="middle">Planned</text>
         </g>
 
-        <g id="node-modal" data-node-id="modal" data-node-label="Modal" tabindex="0" role="button" aria-label="Focus Modal, qwen3-8B on vLLM, Architecture component" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="qwen3-8B on vLLM" data-node-tag="backend done · app to write" data-node-context="Architecture component">
-          <title>Modal · qwen3-8B on vLLM · Architecture component · backend done · app to write</title>
+        <g id="node-modal" data-node-id="modal" data-node-label="Modal" tabindex="0" role="button" aria-label="Focus Modal, qwen3-8B on vLLM, Architecture component" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="qwen3-8B on vLLM" data-node-tag="Pending" data-node-context="Architecture component">
+          <title>Modal · qwen3-8B on vLLM · Architecture component · Pending</title>
           <rect x="758.3000000000001" y="40" width="128" height="72" rx="8" class="c-mask"/>
           <rect x="758.3000000000001" y="40" width="128" height="72" rx="8" class="c-cloud" data-animate="node" style="--step: 3; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(764.3000000000001 46) scale(0.6875)">
@@ -1082,11 +1082,11 @@ opened. The complete license is preserved in
           </g>
           <text data-node-label="" x="822.3000000000001" y="74" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">Modal</text>
         <text x="822.3000000000001" y="90" class="t-muted" font-size="10.5" text-anchor="middle">qwen3-8B on vLLM</text>
-        <text x="822.3000000000001" y="104" class="t-cloud" font-size="7" text-anchor="middle">backend done · app to write</text>
+        <text x="822.3000000000001" y="104" class="t-cloud" font-size="7" text-anchor="middle">Pending</text>
         </g>
 
-        <g id="node-runpod" data-node-id="runpod" data-node-label="RunPod Serverless" tabindex="0" role="button" aria-label="Focus RunPod Serverless, Marker: PDF → Markdown+LaTeX, Architecture component" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="Marker: PDF → Markdown+LaTeX" data-node-tag="code done · deploy pending" data-node-context="Architecture component">
-          <title>RunPod Serverless · Marker: PDF → Markdown+LaTeX · Architecture component · code done · deploy pending</title>
+        <g id="node-runpod" data-node-id="runpod" data-node-label="RunPod Serverless" tabindex="0" role="button" aria-label="Focus RunPod Serverless, Marker: PDF → Markdown+LaTeX, Architecture component" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="Marker: PDF → Markdown+LaTeX" data-node-tag="Pending" data-node-context="Architecture component">
+          <title>RunPod Serverless · Marker: PDF → Markdown+LaTeX · Architecture component · Pending</title>
           <rect x="404.1" y="370" width="185" height="72" rx="8" class="c-mask"/>
           <rect x="404.1" y="370" width="185" height="72" rx="8" class="c-cloud" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(410.1 376) scale(0.6875)">
@@ -1094,11 +1094,11 @@ opened. The complete license is preserved in
           </g>
           <text data-node-label="" x="496.6" y="404" class="t-primary" font-size="13.4" font-weight="600" text-anchor="middle">RunPod Serverless</text>
         <text x="496.6" y="420" class="t-muted" font-size="10.5" text-anchor="middle">Marker: PDF → Markdown+LaTeX</text>
-        <text x="496.6" y="434" class="t-cloud" font-size="7" text-anchor="middle">code done · deploy pending</text>
+        <text x="496.6" y="434" class="t-cloud" font-size="7" text-anchor="middle">Pending</text>
         </g>
 
-        <g id="node-r2" data-node-id="r2" data-node-label="Cloudflare R2" tabindex="0" role="button" aria-label="Focus Cloudflare R2, extract-tmp/ + index backups, Architecture component" aria-pressed="false" data-node-kind="database" data-node-sublabel="extract-tmp/ + index backups" data-node-tag="code done" data-node-context="Architecture component">
-          <title>Cloudflare R2 · extract-tmp/ + index backups · Architecture component · code done</title>
+        <g id="node-r2" data-node-id="r2" data-node-label="Cloudflare R2" tabindex="0" role="button" aria-label="Focus Cloudflare R2, extract-tmp/ + index backups, Architecture component" aria-pressed="false" data-node-kind="database" data-node-sublabel="extract-tmp/ + index backups" data-node-context="Architecture component">
+          <title>Cloudflare R2 · extract-tmp/ + index backups · Architecture component</title>
           <rect x="729.8000000000001" y="208" width="185" height="72" rx="8" class="c-mask"/>
           <rect x="729.8000000000001" y="208" width="185" height="72" rx="8" class="c-database" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(735.8000000000001 214) scale(0.6875)">
@@ -1107,7 +1107,6 @@ opened. The complete license is preserved in
           </g>
           <text data-node-label="" x="822.3000000000001" y="242" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">Cloudflare R2</text>
         <text x="822.3000000000001" y="258" class="t-muted" font-size="10.5" text-anchor="middle">extract-tmp/ + index backups</text>
-        <text x="822.3000000000001" y="272" class="t-database" font-size="7" text-anchor="middle">code done</text>
         </g>
 
         <!-- Connection labels -->

@@ -51,7 +51,7 @@ GPUs are rented by the second and hold nothing.**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/hosting-map-dark.svg">
-  <img alt="Hosting map: the family browser talks to an always-on CPU box, which calls Modal for generation, RunPod Serverless for PDF extraction, and Cloudflare R2 for transient files and index backups" src="assets/hosting-map-light.svg">
+  <img alt="Hosting map: the browser talks to an always-on CPU box, which calls Modal for generation, RunPod Serverless for PDF extraction, and Cloudflare R2 for transient files and index backups" src="assets/hosting-map-light.svg">
 </picture>
 
 Retiring the GPU pod also deletes `ops/idle_stop.py`, `ops/runpod.py` and `docker/Dockerfile.gpu`.
